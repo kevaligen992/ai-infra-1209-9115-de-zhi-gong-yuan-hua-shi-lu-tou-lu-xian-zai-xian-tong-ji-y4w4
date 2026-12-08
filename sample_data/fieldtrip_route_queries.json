@@ -1,0 +1,34 @@
+{
+  "queries": [
+    {
+      "leader_id": "LEAD-2026-01",
+      "group_size": 28,
+      "age_tier": "elementary",
+      "target_horizon": "寒武纪三叶虫页岩",
+      "inspection_utc": "2026-06-15T07:00:00Z",
+      "top_k": 5,
+      "preferred_lithologies": ["shale", "limestone", "sandstone"],
+      "strict_capacity_filter": true
+    },
+    {
+      "leader_id": "LEAD-2026-02",
+      "group_size": 36,
+      "age_tier": "middle_school",
+      "target_horizon": "jurassic_ammonite_limestone",
+      "inspection_utc": "2026-06-15T08:15:00Z",
+      "top_k": 6,
+      "preferred_lithologies": ["limestone", "shale", "dolostone"],
+      "strict_capacity_filter": true
+    },
+    {
+      "leader_id": "LEAD-2026-03",
+      "group_size": 52,
+      "age_tier": "university",
+      "target_horizon": "devonian_flora_sandstone",
+      "inspection_utc": "2026-06-15T09:30:00Z",
+      "top_k": 4,
+      "preferred_lithologies": ["sandstone", "limestone"],
+      "strict_capacity_filter": false
+    }
+  ]
+}

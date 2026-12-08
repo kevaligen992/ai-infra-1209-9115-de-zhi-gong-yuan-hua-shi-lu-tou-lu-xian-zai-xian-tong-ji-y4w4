@@ -1,0 +1,29 @@
+services:
+  geopark-fossil-rank:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: geopark-fossil-rank
+    ports:
+      - "22115:8000"
+    environment:
+      GEOPARK_DB_PATH: /app/data/geopark_rank.sqlite
+      GEOPARK_CONFIG_DIR: /app/configs
+      GEOPARK_LOG_LEVEL: INFO
+    volumes:
+      - geopark_data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  geopark_data:

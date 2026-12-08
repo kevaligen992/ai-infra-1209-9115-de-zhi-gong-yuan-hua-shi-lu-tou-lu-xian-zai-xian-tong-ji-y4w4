@@ -1,0 +1,32 @@
+{
+  "closures": [
+    {
+      "stop_id": "OUTCROP-C01",
+      "closure_start_utc": "2026-06-15T06:00:00Z",
+      "closure_end_utc": "2026-06-15T08:00:00Z",
+      "reason": "post_rain_rockfall",
+      "source": "slope_radar_01"
+    },
+    {
+      "stop_id": "OUTCROP-J06",
+      "closure_start_utc": "2026-06-15T15:00:00+08:00",
+      "closure_end_utc": "2026-06-15T16:30:00+08:00",
+      "reason": "flash_runoff",
+      "source": "rain_gauge_east"
+    },
+    {
+      "stop_id": "OUTCROP-D03",
+      "closure_start_utc": "not-a-valid-timestamp",
+      "closure_end_utc": "2026-06-15T10:00:00Z",
+      "reason": "post_rain_rockfall",
+      "source": "legacy_csv_feed"
+    },
+    {
+      "stop_id": "OUTCROP-O04",
+      "closure_start_utc": "2026-06-15T14:00:00Z",
+      "closure_end_utc": "2026-06-15T12:00:00Z",
+      "reason": "cliff_spalling",
+      "source": "manual_override"
+    }
+  ]
+}

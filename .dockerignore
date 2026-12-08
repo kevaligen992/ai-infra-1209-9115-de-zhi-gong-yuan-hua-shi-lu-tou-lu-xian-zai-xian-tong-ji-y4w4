@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.git/
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+logs/
+test-artifacts/

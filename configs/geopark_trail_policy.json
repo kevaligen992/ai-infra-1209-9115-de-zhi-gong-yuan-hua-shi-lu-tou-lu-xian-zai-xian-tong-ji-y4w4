@@ -1,0 +1,27 @@
+{
+  "policy_name": "geopark_standard_trail_v1",
+  "version": 1,
+  "temperature": 1.25,
+  "ood_energy_threshold": -0.35,
+  "ood_feature_norm_limit": 4.2,
+  "sliding_window_size": 3,
+  "max_lithology_per_window": 1,
+  "max_consecutive_era": 2,
+  "lithology_target_ratios": {
+    "shale": 0.35,
+    "limestone": 0.35,
+    "sandstone": 0.20,
+    "dolostone": 0.10
+  },
+  "post_rain_buffer_minutes": 15,
+  "default_top_k": 6,
+  "welford_eps": 1e-8,
+  "feature_weights": {
+    "horizon_alignment": 2.4,
+    "visibility_bonus": 1.6,
+    "slope_dip_penalty": -0.85,
+    "moisture_penalty": -0.75,
+    "elevation_comfort": -0.35,
+    "scree_penalty": -1.15
+  }
+}

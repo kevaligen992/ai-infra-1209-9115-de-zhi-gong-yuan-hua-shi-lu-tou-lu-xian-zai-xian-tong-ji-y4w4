@@ -1,0 +1,54 @@
+{
+  "queries": [
+    {
+      "query_id": "BENCH-CAMBRIAN-01",
+      "request": {
+        "leader_id": "EVAL-LEAD-01",
+        "group_size": 24,
+        "age_tier": "middle_school",
+        "target_horizon": "cambrian_trilobite_shale",
+        "inspection_utc": "2026-06-15T07:00:00Z",
+        "top_k": 5
+      },
+      "relevance_grades": {
+        "OUTCROP-C05": 3.0,
+        "OUTCROP-C08": 2.5,
+        "OUTCROP-J02": 2.0,
+        "OUTCROP-D03": 1.5,
+        "OUTCROP-O04": 1.0,
+        "OUTCROP-J06": 1.0
+      }
+    },
+    {
+      "query_id": "BENCH-JURASSIC-02",
+      "request": {
+        "leader_id": "EVAL-LEAD-02",
+        "group_size": 30,
+        "age_tier": "university",
+        "target_horizon": "jurassic_ammonite_limestone",
+        "inspection_utc": "2026-06-15T09:30:00Z",
+        "top_k": 6
+      },
+      "relevance_grades": {
+        "OUTCROP-J02": 3.0,
+        "OUTCROP-J06": 2.5,
+        "OUTCROP-J09": 2.0,
+        "OUTCROP-C01": 1.5,
+        "OUTCROP-C05": 1.0,
+        "OUTCROP-O04": 1.0
+      }
+    },
+    {
+      "query_id": "BENCH-EMPTY-REL-03",
+      "request": {
+        "leader_id": "EVAL-LEAD-03",
+        "group_size": 18,
+        "age_tier": "research",
+        "target_horizon": "ordovician_stromatolite_dolostone",
+        "inspection_utc": "2026-06-15T13:00:00Z",
+        "top_k": 4
+      },
+      "relevance_grades": {}
+    }
+  ]
+}
