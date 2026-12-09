@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
@@ -29,6 +30,7 @@ class RockfallWinReranker:
         self._cache_hits = 0
         self._cache_misses = 0
         self._invalidations = 0
+        self._lock = threading.RLock()
 
     @property
     def buffer_minutes(self) -> int:
@@ -51,16 +53,18 @@ class RockfallWinReranker:
         """Update post-rain safety buffer and invalidate cached closure evaluations."""
         if buffer_minutes < 0:
             raise RockfallRerankError("post_rain_buffer_minutes must be >= 0.")
-        self._buffer_minutes = int(buffer_minutes)
-        self.invalidate_cache(config_hash)
+        with self._lock:
+            self._buffer_minutes = int(buffer_minutes)
+            self.invalidate_cache(config_hash)
 
     def invalidate_cache(self, new_config_hash: str) -> int:
         """Clear closure schedule cache when upstream geopark policy changes."""
-        cleared = len(self._cache)
-        self._cache.clear()
-        self._active_config_hash = new_config_hash
-        self._invalidations += 1
-        return cleared
+        with self._lock:
+            cleared = len(self._cache)
+            self._cache.clear()
+            self._active_config_hash = new_config_hash
+            self._invalidations += 1
+            return cleared
 
     @staticmethod
     def parse_utc_timestamp(raw_ts: str) -> datetime:
@@ -193,74 +197,75 @@ class RockfallWinReranker:
     ) -> RockfallRerankResult:
         """Exclude candidates inside active [start, end) closures and return safe ranked pool."""
         effective_hash = config_hash or self._active_config_hash
-        if effective_hash != self._active_config_hash:
-            self.invalidate_cache(effective_hash)
+        with self._lock:
+            if effective_hash != self._active_config_hash:
+                self.invalidate_cache(effective_hash)
 
-        inspect_dt = self.parse_utc_timestamp(inspection_utc)
-        inspect_iso = inspect_dt.isoformat().replace("+00:00", "Z")
+            inspect_dt = self.parse_utc_timestamp(inspection_utc)
+            inspect_iso = inspect_dt.isoformat().replace("+00:00", "Z")
 
-        cache_key = self._build_cache_key(
-            effective_hash,
-            inspect_iso,
-            candidates,
-            closure_records,
-            fail_safe_on_corrupt,
-        )
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            self._cache_hits += 1
-            return RockfallRerankResult(
-                config_hash=cached.config_hash,
-                cache_status="HIT",
-                inspection_utc=cached.inspection_utc,
-                safe_candidates=cached.safe_candidates,
-                excluded_assessments=cached.excluded_assessments,
-                quarantined_closures=cached.quarantined_closures,
+            cache_key = self._build_cache_key(
+                effective_hash,
+                inspect_iso,
+                candidates,
+                closure_records,
+                fail_safe_on_corrupt,
             )
-
-        self._cache_misses += 1
-        windows_by_stop, quarantined, corrupt_stops = self.parse_closures(closure_records)
-
-        safe: list[CalibratedOutcropScore] = []
-        excluded: list[OutcropHazardAssessment] = []
-
-        for cand in candidates:
-            active_hit: ClosureWindow | None = None
-            for win in windows_by_stop.get(cand.stop_id, ()):
-                if self.is_timestamp_in_half_open_window(inspect_dt, win.start_utc, win.end_utc):
-                    active_hit = win
-                    break
-
-            if active_hit is not None:
-                excluded.append(
-                    OutcropHazardAssessment(
-                        stop_id=cand.stop_id,
-                        is_excluded=True,
-                        reason_code=active_hit.reason,
-                        matched_window_start=active_hit.start_utc.isoformat().replace("+00:00", "Z"),
-                        matched_window_end=active_hit.end_utc.isoformat().replace("+00:00", "Z"),
-                        effective_buffer_minutes=self._buffer_minutes,
-                    )
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                self._cache_hits += 1
+                return RockfallRerankResult(
+                    config_hash=cached.config_hash,
+                    cache_status="HIT",
+                    inspection_utc=cached.inspection_utc,
+                    safe_candidates=cached.safe_candidates,
+                    excluded_assessments=cached.excluded_assessments,
+                    quarantined_closures=cached.quarantined_closures,
                 )
-            elif fail_safe_on_corrupt and cand.stop_id in corrupt_stops:
-                excluded.append(
-                    OutcropHazardAssessment(
-                        stop_id=cand.stop_id,
-                        is_excluded=True,
-                        reason_code="corrupt_closure_fail_safe",
-                        effective_buffer_minutes=self._buffer_minutes,
-                    )
-                )
-            else:
-                safe.append(cand)
 
-        result = RockfallRerankResult(
-            config_hash=effective_hash,
-            cache_status="MISS",
-            inspection_utc=inspect_iso,
-            safe_candidates=tuple(safe),
-            excluded_assessments=tuple(excluded),
-            quarantined_closures=tuple(quarantined),
-        )
-        self._cache[cache_key] = result
-        return result
+            self._cache_misses += 1
+            windows_by_stop, quarantined, corrupt_stops = self.parse_closures(closure_records)
+
+            safe: list[CalibratedOutcropScore] = []
+            excluded: list[OutcropHazardAssessment] = []
+
+            for cand in candidates:
+                active_hit: ClosureWindow | None = None
+                for win in windows_by_stop.get(cand.stop_id, ()):
+                    if self.is_timestamp_in_half_open_window(inspect_dt, win.start_utc, win.end_utc):
+                        active_hit = win
+                        break
+
+                if active_hit is not None:
+                    excluded.append(
+                        OutcropHazardAssessment(
+                            stop_id=cand.stop_id,
+                            is_excluded=True,
+                            reason_code=active_hit.reason,
+                            matched_window_start=active_hit.start_utc.isoformat().replace("+00:00", "Z"),
+                            matched_window_end=active_hit.end_utc.isoformat().replace("+00:00", "Z"),
+                            effective_buffer_minutes=self._buffer_minutes,
+                        )
+                    )
+                elif fail_safe_on_corrupt and cand.stop_id in corrupt_stops:
+                    excluded.append(
+                        OutcropHazardAssessment(
+                            stop_id=cand.stop_id,
+                            is_excluded=True,
+                            reason_code="corrupt_closure_fail_safe",
+                            effective_buffer_minutes=self._buffer_minutes,
+                        )
+                    )
+                else:
+                    safe.append(cand)
+
+            result = RockfallRerankResult(
+                config_hash=effective_hash,
+                cache_status="MISS",
+                inspection_utc=inspect_iso,
+                safe_candidates=tuple(safe),
+                excluded_assessments=tuple(excluded),
+                quarantined_closures=tuple(quarantined),
+            )
+            self._cache[cache_key] = result
+            return result

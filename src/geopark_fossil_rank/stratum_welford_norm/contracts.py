@@ -69,6 +69,52 @@ class StandardizedTerrainRow:
     inv_std: dict[str, float]
     l2_norm: float
     clipped: bool = False
+    # Shift-invariant view: z minus the mean z of the request batch, per feature.
+    # A common additive datum offset (e.g. a large elevation shift) cancels exactly,
+    # so any risk logic built on these values is invariant to such an offset while
+    # remaining batch-composition consistent because it derives from locked stats.
+    centered_z_scores: dict[str, float] = field(default_factory=dict)
+    centered_l2_norm: float = 0.0
+    # Baseline-locked, datum-shift-invariant elevation percentile rank in (-0.5, 0.5].
+    # Depends only on ordering within the frozen baseline, so a global elevation offset
+    # and batch composition both leave it unchanged. 0.0 when no baseline is locked.
+    elevation_percentile: float = 0.0
+
+
+@dataclass(frozen=True)
+class CompactStandardizedRow:
+    """Memory-compact standardized row using fixed-order tuples instead of dicts.
+
+    Designed for high-volume (100k+ observation) streams. Feature order always matches
+    :data:`TERRAIN_FEATURE_KEYS`. Exposes lazy dict views so existing dict-based callers
+    keep working without paying for eagerly allocated per-row dictionaries.
+    """
+
+    stop_id: str
+    z_values: tuple[float, ...]
+    inv_std_values: tuple[float, ...]
+    l2_norm: float
+    centered_values: tuple[float, ...] = ()
+    centered_l2_norm: float = 0.0
+    clipped: bool = False
+    elevation_percentile: float = 0.0
+
+    def _as_dict(self, values: tuple[float, ...]) -> dict[str, float]:
+        return {key: values[idx] for idx, key in enumerate(TERRAIN_FEATURE_KEYS)}
+
+    @property
+    def z_scores(self) -> dict[str, float]:
+        return self._as_dict(self.z_values)
+
+    @property
+    def inv_std(self) -> dict[str, float]:
+        return self._as_dict(self.inv_std_values)
+
+    @property
+    def centered_z_scores(self) -> dict[str, float]:
+        if not self.centered_values:
+            return {}
+        return self._as_dict(self.centered_values)
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,7 @@ from .geopark_policy_vault.service import GeoparkPolicyVault
 from .geopark_wal_db import GeoparkWalDatabase
 from .litho_div_mix.contracts import LithologyQuotaRule
 from .litho_div_mix.service import LithoDivMixer
+from .outcrop_admission import AdmissionGateReport, OutcropAdmissionGate
 from .outcrop_match_ranker.contracts import OutcropScoreInput, RankerModelWeights
 from .outcrop_match_ranker.service import OutcropMatchRanker
 from .rockfall_win_rerank.service import RockfallWinReranker
@@ -80,6 +81,7 @@ class GeoparkRankingPipeline:
         self._seed_policy, self._seed_outcrops = self._load_seed_configs()
 
         self._pref_service = GeologistPrefService()
+        self._admission_gate = OutcropAdmissionGate()
         self._normalizer = StratumWelfordNormalizer(
             eps=float(self._seed_policy.get("welford_eps", 1e-8))
         )
@@ -99,6 +101,44 @@ class GeoparkRankingPipeline:
 
         active = self._vault.ensure_bootstrap_policy(self._seed_policy)
         self._sync_subsystems_from_snapshot(active)
+        # Lock the seed outcrop population as the immutable Welford scoring baseline.
+        # Every subsequent query, single lookup, or concurrent batch is standardized
+        # against these frozen statistics, eliminating batch-composition drift.
+        self._baseline_outcrops = list(self._seed_outcrops)
+        self._rebaseline_normalizer(self._baseline_outcrops)
+
+    def _rebaseline_normalizer(self, outcrops: Sequence[Mapping[str, Any]]) -> None:
+        """Refit and lock Welford statistics from canonicalized seed telemetry."""
+        if not outcrops:
+            return
+        frames: list[TerrainFeatureFrame] = []
+        for item in outcrops:
+            try:
+                frames.append(
+                    TerrainFeatureFrame(
+                        stop_id=str(item.get("stop_id", "BASE")),
+                        slope_dip_deg=float(item["slope_dip_deg"]),
+                        cliff_moisture_pct=float(item["cliff_moisture_pct"]),
+                        trail_elevation_m=float(item["trail_elevation_m"]),
+                        scree_index=float(item.get("scree_index", 0.2)),
+                    )
+                )
+            except (KeyError, TypeError, ValueError):
+                # Malformed seed rows cannot participate in the locked baseline.
+                continue
+        if frames:
+            self._normalizer.unlock_baseline()
+            self._normalizer.lock_baseline(frames)
+
+    @property
+    def admission_gate(self) -> OutcropAdmissionGate:
+        """Expose the hard outcrop admission gate."""
+        return self._admission_gate
+
+    @property
+    def normalizer(self) -> StratumWelfordNormalizer:
+        """Expose the Welford normalizer (locked baseline diagnostics)."""
+        return self._normalizer
 
     def _load_seed_configs(self) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         policy_path = self._config_dir / "geopark_trail_policy.json"
@@ -240,11 +280,42 @@ class GeoparkRankingPipeline:
 
         strict_cap = bool(query_payload.get("strict_capacity_filter", True))
         intent = self._pref_service.prepare_request(query_payload)
+
+        # Stage 0 — hard admission gate. Runs before any scoring so that revoked
+        # recon, unsigned records, borrowed neighbor-valley telemetry, unknown
+        # units, and over-red-line slopes can never be rescued by a soft penalty.
+        admission_report: AdmissionGateReport = self._admission_gate.evaluate_batch(
+            raw_outcrops, intent.age_tier
+        )
+        admitted_ids = {v.stop_id for v in admission_report.admitted}
+        clearance_by_id = {v.stop_id: v for v in admission_report.admitted}
+        # Canonicalized telemetry replaces raw unit-tagged values for downstream stages.
+        canonical_outcrops: list[Mapping[str, Any]] = []
+        for item in raw_outcrops:
+            sid = str(item.get("stop_id", "")).strip()
+            if sid not in admitted_ids:
+                continue
+            verdict = clearance_by_id[sid]
+            normalized_item = dict(item)
+            normalized_item["slope_dip_deg"] = verdict.slope_dip_deg
+            normalized_item["cliff_moisture_pct"] = verdict.cliff_moisture_pct
+            normalized_item["trail_elevation_m"] = verdict.trail_elevation_m
+            normalized_item["_admission_basis"] = list(verdict.release_basis)
+            canonical_outcrops.append(normalized_item)
+
         parsed_candidates, prep_rejected = self._pref_service.parse_candidates(
             intent,
-            raw_outcrops,
+            canonical_outcrops,
             strict_capacity_filter=strict_cap,
         )
+        gate_rejected = [
+            {
+                "stop_id": rej.stop_id,
+                "reason": f"{rej.reason_code}: {rej.detail}",
+                "field_name": rej.field_name,
+            }
+            for rej in admission_report.rejected
+        ]
 
         if not parsed_candidates:
             empty_entry = None
@@ -255,7 +326,8 @@ class GeoparkRankingPipeline:
                     policy_version=active.version_num,
                     query_fingerprint=q_fp,
                     selected_stop_ids=[],
-                    excluded_stop_ids=[r["stop_id"] for r in prep_rejected],
+                    excluded_stop_ids=[r["stop_id"] for r in prep_rejected]
+                    + [r["stop_id"] for r in gate_rejected],
                 )
                 empty_entry = asdict(entry)
             return {
@@ -266,13 +338,20 @@ class GeoparkRankingPipeline:
                 "excluded_by_rockfall": [],
                 "quarantined_closures": [],
                 "ood_rejected": [],
+                "admission_rejected": gate_rejected,
+                "admission_clearances": [
+                    self._clearance_dict(v) for v in admission_report.admitted
+                ],
                 "prep_rejected": prep_rejected,
                 "quota_report": None,
                 "diversity_metrics": {"max_lithology_streak": 0, "max_era_streak": 0, "lithology_ild": 0.0},
+                "normalization_baseline": self._baseline_diagnostics(),
                 "journal_entry": empty_entry,
                 "db_status": self.db_status,
             }
 
+        # Standardization always uses the locked seed baseline; fit_transform only
+        # transforms here because the baseline lock makes the fit a no-op.
         frames = [
             TerrainFeatureFrame(
                 stop_id=c.stop_id,
@@ -357,9 +436,11 @@ class GeoparkRankingPipeline:
         journal_entry_dict = None
         if record_journal:
             q_fp = self._journal.compute_query_fingerprint(dict(query_payload))
-            excluded_ids = [a.stop_id for a in rerank_result.excluded_assessments] + [
-                o.stop_id for o in rank_result.ood_rejected
-            ]
+            excluded_ids = (
+                [a.stop_id for a in rerank_result.excluded_assessments]
+                + [o.stop_id for o in rank_result.ood_rejected]
+                + [r["stop_id"] for r in gate_rejected]
+            )
             entry = self._journal.append_entry(
                 config_hash=active.config_hash,
                 policy_version=active.version_num,
@@ -379,6 +460,11 @@ class GeoparkRankingPipeline:
             "excluded_by_rockfall": [asdict(a) for a in rerank_result.excluded_assessments],
             "quarantined_closures": [asdict(q) for q in rerank_result.quarantined_closures],
             "ood_rejected": [asdict(o) for o in rank_result.ood_rejected],
+            "admission_rejected": gate_rejected,
+            "admission_clearances": [
+                self._clearance_dict(clearance_by_id[c.stop_id]) for c in parsed_candidates
+                if c.stop_id in clearance_by_id
+            ],
             "prep_rejected": prep_rejected,
             "quota_report": quota_report,
             "diversity_metrics": div_metrics,
@@ -386,10 +472,47 @@ class GeoparkRankingPipeline:
                 "sample_count": norm_diag.sample_count,
                 "eps": norm_diag.eps,
                 "zero_variance_features": list(norm_diag.zero_variance_features),
+                "locked_baseline": self._normalizer.has_locked_baseline,
             },
+            "normalization_baseline": self._baseline_diagnostics(),
             "journal_entry": journal_entry_dict,
             "db_status": self.db_status,
         }
+
+    @staticmethod
+    def _clearance_dict(verdict: Any) -> dict[str, Any]:
+        """Serialize an admission clearance including the auditable release basis."""
+        return {
+            "stop_id": verdict.stop_id,
+            "admitted": verdict.admitted,
+            "slope_dip_deg": verdict.slope_dip_deg,
+            "cliff_moisture_pct": verdict.cliff_moisture_pct,
+            "trail_elevation_m": verdict.trail_elevation_m,
+            "slope_unit_resolved": verdict.slope_unit_resolved,
+            "moisture_unit_resolved": verdict.moisture_unit_resolved,
+            "elevation_unit_resolved": verdict.elevation_unit_resolved,
+            "recon_status": verdict.recon_status,
+            "signature_status": verdict.signature_status,
+            "provenance": verdict.provenance,
+            "measurement_valley_id": verdict.measurement_valley_id,
+            "outcrop_valley_id": verdict.outcrop_valley_id,
+            "release_basis": list(verdict.release_basis),
+        }
+
+    def _baseline_diagnostics(self) -> dict[str, Any]:
+        """Expose the locked Welford baseline fingerprint for audit/debug responses."""
+        if not self._normalizer.has_locked_baseline:
+            return {"locked": False}
+        snap = self._normalizer.export_snapshot()
+        compact = {
+            key: {
+                "count": stats["count"],
+                "mean": round(float(stats["mean"]), 9),
+                "variance": round(float(stats["variance"]), 12),
+            }
+            for key, stats in snap.items()
+        }
+        return {"locked": True, "stats_by_feature": compact}
 
     def evaluate_benchmark(self, benchmark_payload: Mapping[str, Any]) -> dict[str, Any]:
         """Run end-to-end ranking on benchmark queries and aggregate offline IR metrics."""

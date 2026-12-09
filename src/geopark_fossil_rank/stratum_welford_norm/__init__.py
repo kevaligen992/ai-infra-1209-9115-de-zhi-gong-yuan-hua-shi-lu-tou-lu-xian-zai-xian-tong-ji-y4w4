@@ -2,6 +2,7 @@
 
 from .contracts import (
     TERRAIN_FEATURE_KEYS,
+    CompactStandardizedRow,
     NormalizationDiagnostics,
     StandardizedTerrainRow,
     StratumNormError,
@@ -11,11 +12,12 @@ from .contracts import (
 from .service import StratumWelfordNormalizer
 
 __all__ = [
-    "TERRAIN_FEATURE_KEYS",
+    "CompactStandardizedRow",
     "NormalizationDiagnostics",
     "StandardizedTerrainRow",
     "StratumNormError",
     "StratumWelfordNormalizer",
+    "TERRAIN_FEATURE_KEYS",
     "TerrainFeatureFrame",
     "WelfordRunningStats",
 ]
